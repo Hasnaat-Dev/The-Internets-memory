@@ -1,94 +1,115 @@
 # The Internet's Memory
 
-**Wikipedia Attention Spike Prediction Engine**
+**Wikipedia Attention Spike Prediction Engine**  
 CS4135 Data Science Technologies semester project, UMT Lahore
 
-This is a work in progress. We have written the proposal, and the data collection, models and web app are still to be built. Anything marked "planned" below isn't done yet.
+The project has been migrated from the original React + Vite + FastAPI prototype into a single, integrated **Python + Streamlit** web application ready for free deployment on **Streamlit Community Cloud**. It preserves the original trained Random Forest pipeline (`models/final_model.joblib`), processed datasets (`data/processed/`), analytics, prediction logic, and dark-themed dashboard design.
 
 ## What is this project about?
 
-Sometimes a topic suddenly gets way more attention than usual. A company launches a big product, for example, and its Wikipedia page goes from 1,000 views a day to 5,000 a day, then drops back to normal a few days later. We call that jump an attention spike.
+Sometimes a topic suddenly gets way more attention than usual. A company launches a major product, for example, and its Wikipedia page jumps far above its typical daily traffic before returning to normal. We call that jump an **attention spike**.
 
-We're building a tool that looks at a tracked Wikipedia article and estimates how likely it is to have a spike in the next 7 days. It uses the article's recent pageviews and how much Hacker News has been talking about the topic.
+This dashboard tracks **20 English Wikipedia articles** over **365 days** (`2025-12-16` to `2026-12-15`, 7,300 historical records) alongside **1,712 matched Hacker News stories**, and estimates how likely an article is to experience an attention spike in the **next 7 days**.
 
-One thing to be clear about: this only predicts Wikipedia attention. It doesn't predict social media virality, likes, shares or search volume.
+> **Scope note:** This model predicts Wikipedia reading attention only. It does not predict social media virality, likes, shares, or search volume.
 
-## What exactly do we predict?
+## Target Definition
 
-The target is called `attention_spike_next_7d`. We make the prediction at the end of day t, using only data up to that day (all dates are UTC).
+The target column is `attention_spike_next_7d`. Each prediction is made at the end of day `t`, using only data available up to that day (UTC):
 
-- The baseline is the median of the article's daily views over the last 28 days (days t-27 to t).
-- A day in the next 7 days counts as a spike day if its views are at least 3 times the baseline and at least 2,000.
-- The label is 1 if there's at least one spike day in the next 7 days, otherwise 0.
+- **Baseline:** 28-day rolling median of the article's daily views (days `t-27` to `t`).
+- **Spike day:** A day in `t+1 … t+7` with views **≥ 3× the baseline** and **≥ 2,000 views**.
+- **Label:** `1` if there is at least one spike day in the next 7 days, otherwise `0`.
 
-The 3x and 2,000 numbers are our starting values. We might adjust them once after looking at the real data, and then we'll fix them and write the final values down before modelling.
+## Model & Features
 
-## Where the data comes from
+The deployed artifact is `models/final_model.joblib`, a scikit-learn `Pipeline`:
 
-We use two sources and join them by topic and date.
+1. **`ColumnTransformer` preprocessor**
+   - `StandardScaler` on 9 numeric/calendar/Hacker News features:
+     `views`, `baseline_28d`, `views_avg_3d`, `views_avg_7d`, `views_growth_ratio`, `day_of_week`, `month`, `hn_stories_24h`, `hn_stories_72h`
+   - `OneHotEncoder(handle_unknown="ignore", sparse_output=False)` on `article_title`
+2. **`RandomForestClassifier`** (`n_estimators=500`, `max_depth=15`, `min_samples_leaf=8`, `class_weight="balanced_subsample"`, `random_state=42`)
 
-1. **Wikimedia Pageviews API.** Daily views for each tracked English Wikipedia article (human traffic only), about 13 months per article. This gives us the target, the baseline and the Wikipedia features.
-2. **Hacker News**, through the HN Search API by Algolia. For each topic we collect the story ID, publication time and which topic it matched. A story matches a topic if its title contains one of the topic's search terms as a whole phrase. We turn these into counts of matching stories in the last 24 and 72 hours.
+### Held-Out Time-Based Test Results (1,320 rows, 2026-10-04 → 2026-12-08)
 
-We deliberately don't use Hacker News scores or comment counts. The APIs only give the current values, not what they were on an earlier date. Using today's score in an old row would leak future information into the model.
+| Model | CV PR-AUC | Precision | Recall | F1 Score | Test PR-AUC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logistic Regression | 0.4343 | 0.2143 | 0.2727 | 0.2400 | 0.1326 |
+| **Random Forest (Deployed)** | **0.2153** | **0.4667** | **0.3182** | **0.3784** | **0.2765** |
+| Gradient Boosting | 0.2173 | 0.2326 | 0.4545 | 0.3077 | 0.2785 |
 
-## Features
+## Dashboard Pages
 
-We start with 13 candidate features and will cut that down during feature selection.
+- **Overview:** Hero banner with 90-day live sparkline and 7-day horizon badge, 4 KPI cards (total articles, historical records, spike events, normal cases), daily pageviews trend, ranked article spike bar chart, and methodology overview.
+- **Attention Analytics:** Interactive topic and date filters, log-scale toggle, multi-article comparison chart, article-level deep dive (daily views vs. 28-day median baseline, 3× threshold, and spike markers), Hacker News mention timelines, and downloadable summary table.
+- **Spike Prediction:** Real-time inference using `models/final_model.joblib` with identical feature validation, optional 1-click loader for real historical snapshots (`data/processed/model_ready_dataset.csv`), auto-compute growth ratio toggle, probability ring gauge, class probabilities, and historical percentile context.
+- **Model Performance:** Live metrics from `test_predictions.csv`, tuned model comparison, before/after tuning chart, feature scaling impact, confusion matrix, precision–recall curve, test predictions explorer, and trained Random Forest feature importances.
+- **About the Project:** Project objective, target definition, dynamic model hyperparameters, data sources/policies, collection & EDA summaries, limitations, and team credits.
 
-- Wikipedia: `views_1d`, `views_3d`, `views_7d`, `avg_7d`, `avg_28d`, `growth_1d`, `growth_7d`, `days_since_last_spike`
-- Calendar: `day_of_week`, `is_weekend`, `month`
-- Hacker News: `hn_stories_24h`, `hn_stories_72h`
+## Project Structure
 
-## How we plan to build it
-
-- Clean the data (data types, duplicates, article titles, days with zero views) and explain each decision in the notebooks.
-- Do EDA, including IQR or Z-score outlier checks, Matplotlib/Seaborn charts and at least one interactive Plotly chart.
-- Select features by removing near-constant and highly correlated ones and comparing feature importance.
-- Train Logistic Regression, Random Forest and Gradient Boosting, tune them with time-based cross-validation, and compare results before and after tuning.
-- Compare two ways of treating count features (raw counts with scaling versus a log transform with scaling) and pick the winner from the results.
-- Split by time, never randomly: about 9 months for training, 1.5 for validation and 1.5 for testing. Because each label looks 7 days ahead, we drop 7 days at each split boundary so labels never use pageviews from the next period.
-- Measure precision, recall, F1 and PR-AUC. Plain accuracy would be misleading because spikes should be rare. We'll also compare against two simple baselines: always predicting "no spike", and predicting "spike" if there was one in the last 7 days.
-
-## Folder structure (planned)
-
+```text
+streamlit_app.py        Root Streamlit entry point (deployed app)
+.streamlit/config.toml  Dark navy/indigo theme & server configuration
+requirements.txt        Lean Python dependencies for Streamlit Cloud
+models/
+  final_model.joblib    Trained Random Forest pipeline (scikit-learn 1.10.0)
+data/
+  processed/            Cleaned datasets, spike analysis, model results
+  raw/                  Raw collected Wikipedia & Hacker News CSVs
+collectors/             Original Wikimedia & Hacker News collector scripts
+notebooks/              Data collection, cleaning, EDA, and feature notebooks
+report/                 Project deliverables
+backend/                Original FastAPI backend (kept for reference; not needed for Streamlit)
+frontend/               Original React + Vite frontend (kept for reference; not needed for Streamlit)
 ```
-collectors/   scripts that collect Wikipedia and Hacker News data
-notebooks/    cleaning, EDA and modelling notebooks
-data/         raw and clean datasets
-app/          FastAPI backend and React frontend
+
+## Run Locally (Windows PowerShell)
+
+```powershell
+# 1. Activate the virtual environment
+.\venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Launch the Streamlit app from the repository root
+streamlit run streamlit_app.py
 ```
 
-## How to run it
+The app will open automatically at `http://localhost:8501`.
 
-Not ready yet. We'll add the steps here once the collectors and app exist.
+## Deploy to Streamlit Community Cloud
 
-## The app (planned)
+1. Commit and push all required files (`streamlit_app.py`, `.streamlit/config.toml`, `requirements.txt`, `models/final_model.joblib`, `data/processed/*.csv`, and `README.md`) to GitHub.
+2. Go to [share.streamlit.io](https://share.streamlit.io/) and sign in with GitHub.
+3. Click **New app** and enter:
+   - **Repository:** `Hasnaat-Dev/The-Internets-memory`
+   - **Branch:** `main`
+   - **Main file path:** `streamlit_app.py`
+4. Open **Advanced settings** and ensure a compatible Python version is selected (3.11+ supported by `scikit-learn==1.10.0`; 3.12 or 3.13 recommended, matching your environment if needed).
+5. Click **Deploy!** No secrets or API keys are required.
 
-A FastAPI backend with a React frontend. You pick a topic from the list we track and see the chance of a spike in the next 7 days, a chart of its recent pageviews, the main signals behind the prediction, and a note on the data sources and the model's limits. It only works for topics we've actually collected, not for any random topic.
+## Data Sources, Policies & Ethics
 
-## Data and policies
+- **Wikimedia Pageviews API** (daily human traffic for English Wikipedia articles).
+- **Hacker News Search API by Algolia** (story IDs and UTC timestamps converted to 24h/72h counts).
+- We deliberately do **not** use Hacker News scores or comment counts as model features because the API returns present-day values rather than point-in-time historical snapshots, which would cause data leakage.
+- Only official APIs are used; no web scraping, paywall bypassing, or private data collection.
 
-We only use official APIs and we don't scrape web pages. For Wikimedia we send a descriptive User-Agent with contact details and make requests one at a time. For Hacker News we send requests slowly and stay well under Algolia's limit of 10,000 requests per hour. We don't bypass logins, CAPTCHAs or paywalls.
-
-We don't store personal data. Hacker News author names are dropped, story titles aren't stored, and we don't track articles about individual people.
-
-We last checked the API policies on: [2026-12-12]
-
-Data credit: Wikimedia, Hacker News and Algolia.
+Data credit: Wikimedia, Hacker News, and Algolia.
 
 ## Limitations
 
-- Lots of Wikipedia spikes come from sudden events like accidents, with no warning beforehand, so some spikes can't be predicted.
-- The model learns from about a year of data on technology topics, so it may not work well on other kinds of topics or catch seasonal patterns.
-- Hacker News counts are a weak, incomplete signal and can have matching mistakes. Deleted stories aren't available.
-- Bot traffic that gets counted as human can create fake spikes.
-- The spike thresholds are our own choice and the test period is short, so results will be uncertain.
+- Sudden real-world events often trigger Wikipedia spikes with no prior warning signal.
+- The model learns from ~1 year of data across 20 selected topics, limiting generalization to other domains or multi-year seasonality.
+- Hacker News counts are a weak, incomplete signal and exclude deleted stories.
+- Bot traffic misclassified as human can create false spikes.
+- The held-out test window is short (22 actual spikes across 1,320 rows), so evaluation metrics carry uncertainty.
 
 ## Team
 
-- Muhammad Hasnaat (999): frontend, deployment help, and the data collection and integration pipeline
-- Muhammad Ahmed (976): data collection and cleaning, FastAPI backend
-- Hafsa Imran Butt (984): EDA, building, tuning and testing the models
-
-Everyone commits from their own GitHub account.
+- **Muhammad Hasnaat (999):** Frontend, deployment, and data collection/integration pipeline
+- **Muhammad Ahmed (976):** Data collection and cleaning, FastAPI backend
+- **Hafsa Imran Butt (984):** EDA, model training, tuning, and testing
